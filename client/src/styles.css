@@ -1,0 +1,18 @@
+@import 'tailwindcss';
+
+@layer base {
+  body {
+    margin: 0;
+    background: #f5f1e8;
+    color: #163c35;
+    font-family: Arial, sans-serif;
+  }
+
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid #b65b32;
+    outline-offset: 4px;
+  }
+}

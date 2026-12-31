@@ -1,0 +1,6 @@
+node_modules
+dist
+coverage
+package-lock.json
+01-ecommerce-platform-spec.md
+AGENTS.md
