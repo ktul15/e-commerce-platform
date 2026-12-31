@@ -1,0 +1,93 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum PaymentMode {
+  DEMO
+}
+
+enum PaymentStatus {
+  DEMO_PAID
+}
+
+enum OrderStatus {
+  PLACED
+  SHIPPED
+  DELIVERED
+}
+
+model User {
+  id           String  @id @default(uuid()) @db.Uuid
+  email        String  @unique
+  passwordHash String
+  name         String
+  role         Role    @default(CUSTOMER)
+  orders       Order[]
+}
+
+model Category {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String
+  slug     String    @unique
+  products Product[]
+}
+
+model Product {
+  id          String      @id @default(uuid()) @db.Uuid
+  categoryId  String      @db.Uuid
+  slug        String      @unique
+  name        String
+  description String
+  imageUrls   String[]
+  priceMinor  Int
+  stock       Int
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  category    Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems  OrderItem[]
+
+  @@index([categoryId])
+}
+
+model Order {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @db.Uuid
+  shippingAddress Json
+  subtotalMinor   Int
+  shippingMinor   Int
+  totalMinor      Int
+  paymentMode     PaymentMode   @default(DEMO)
+  paymentStatus   PaymentStatus @default(DEMO_PAID)
+  status          OrderStatus   @default(PLACED)
+  checkoutToken   String        @unique
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  user            User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items           OrderItem[]
+
+  @@index([userId])
+}
+
+model OrderItem {
+  orderId        String  @db.Uuid
+  productId      String  @db.Uuid
+  productName    String
+  unitPriceMinor Int
+  quantity       Int
+  order          Order   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product        Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([orderId, productId])
+  @@index([productId])
+}
