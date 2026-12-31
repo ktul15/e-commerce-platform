@@ -1,6 +1,6 @@
 # Hearth & Home
 
-Single-retailer home and lifestyle portfolio demo. The repository provides the React client, Express API, TypeScript npm workspace and PostgreSQL/Prisma schema and repeatable synthetic demo fixtures. Catalogue, authentication, carts, checkout and admin features are future issues. No purchases or payments are available.
+Single-retailer home and lifestyle portfolio demo. The repository provides the React client, Express API, TypeScript npm workspace and PostgreSQL/Prisma schema and repeatable synthetic demo fixtures. Authentication APIs are available; catalogue, carts, checkout and admin features are future issues. No purchases or payments are available.
 
 ## Requirements and installation
 
@@ -74,7 +74,7 @@ All three synthetic accounts use password **`HearthDemo!2026`**, stored as bcryp
 | `rohan@example.test` | Customer |
 | `admin@example.test` | Admin    |
 
-Authentication is a future issue; these are database fixtures, not an available sign-in flow. Never reuse these public demo credentials for a real account. Addresses and contact details are synthetic and unsuitable for delivery. Four original SVG category illustrations live in `client/public/media/`; no attribution or image downloads are required. They are illustrative placeholders shared by products within each category.
+These accounts can sign in through the authentication API; sign-in UI is a future issue. Never reuse these public demo credentials for a real account. Addresses and contact details are synthetic and unsuitable for delivery. Four original SVG category illustrations live in `client/public/media/`; no attribution or image downloads are required. They are illustrative placeholders shared by products within each category.
 
 **Safety:** both commands require a loopback PostgreSQL host (`localhost`, `127.0.0.1` or `::1`), a database named `hearth_home` or ending in `_demo` / `_test`, and `NODE_ENV` unset, `development` or `test`. Only the optional `schema=public` URL query parameter is accepted. Hosted databases and production environments are refused. These guards reduce accidents; a local tunnel can still reach a remote database, so verify the target is disposable. Stop the API before seeding/resetting.
 
@@ -104,14 +104,25 @@ Screenshots to capture: home page at desktop/mobile widths, service failure with
 
 ## API security foundations (EC-04)
 
-`GET /api/auth/csrf` creates an anonymous session if needed and returns `{ "csrfToken": "..." }` with `Cache-Control: no-store`. Send it as `X-CSRF-Token` on signed-in POST/PATCH/PUT/DELETE requests. Refresh the token after sign-in: the auth handler must use `establishSession` after verifying credentials to regenerate the session ID and token, and `destroySession` plus cookie clearing for logout. These helpers are available for the subsequent authentication issue; no login, registration or logout endpoint is implemented yet. The session contains only a server-assigned user ID and CSRF token; later role/ownership checks must load authoritative data from PostgreSQL.
+`GET /api/auth/csrf` creates an anonymous session if needed and returns `{ "csrfToken": "..." }` with `Cache-Control: no-store`. Send it as `X-CSRF-Token` on signed-in POST/PATCH/PUT/DELETE requests. Refresh the token after sign-in: the auth handler must use `establishSession` after verifying credentials to regenerate the session ID and token, and `destroySession` plus cookie clearing for logout. Authentication handlers use these helpers for login, registration and logout. The session contains only a server-assigned user ID and CSRF token; later role/ownership checks must load authoritative data from PostgreSQL.
 
 Sessions persist in PostgreSQL with an eight-hour cookie lifetime, HttpOnly and SameSite=Lax, and Secure in production. Unchanged anonymous requests do not create sessions. Expired rows are periodically pruned. Database failures return generic JSON errors. Seed/reset does not clear the separate session table; stop the API and clear sessions separately when restoring a shared demo. Use a unique server secret per deployment; changing it invalidates existing session cookies.
 
 Mutation requests with a foreign `Origin` or `Sec-Fetch-Site: cross-site` are rejected, including anonymous requests. Signed-in mutations additionally require the session's CSRF token. Same-origin deployment is required; no cross-origin credential access is enabled. Set `APP_ORIGIN` to the browser URL (default `http://127.0.0.1:5173`); using `localhost` instead requires changing it. Serve production over HTTPS and forward the original protocol. Set `TRUST_PROXY_HOPS=1` only if there is exactly one trusted reverse proxy and direct client access to the API is blocked; otherwise forwarded client IP/protocol could be forged.
 
-The future `POST /api/auth/login` path is already limited to 10 attempts per IP per 15 minutes, including invalid bodies; excess requests receive JSON 429 with Retry-After. The limiter is in memory for this single-process demo, resets on restart, and is not coordinated across replicas. Configure edge-level throttling before public exposure. No credentials are processed by this issue.
+The `POST /api/auth/login` path is already limited to 10 attempts per IP per 15 minutes, including invalid bodies; excess requests receive JSON 429 with Retry-After. The limiter is in memory for this single-process demo, resets on restart, and is not coordinated across replicas. Configure edge-level throttling before public exposure. Registration uses bcrypt cost 12 and always assigns CUSTOMER.
 
 JSON bodies are limited to 16 KiB; unsupported media types/encodings fail with 415 and oversized bodies with 413. Errors consistently use `{ "error": { "code": "...", "message": "..." } }`, with generic 400/401/403/404/409/500 messages and no raw database errors or stack traces. Known Prisma uniqueness/FK/transaction conflicts map to 409; missing records map to 404. Reusable Zod helpers validate UUIDs, integer quantities 1–99 and pagination (page 1–10000, pageSize 1–100, defaults 1/20). Feature handlers opt into strict schemas through `validate`, reading parsed values from `response.locals.validated`; unknown fields, duplicate query values and invalid numeric formats are rejected. Business routes must use these helpers as they are added.
 
 Session configuration follows [Express session guidance](https://expressjs.com/en/resources/middleware/session/), the [PostgreSQL store documentation](https://github.com/voxpelli/node-connect-pg-simple), and [express-rate-limit configuration](https://express-rate-limit.mintlify.app/reference/configuration).
+
+## Authentication API (EC-05)
+
+- `POST /api/auth/register`: JSON `{ "email": "new@example.test", "password": "SyntheticPass!2026", "name": "Demo Customer" }`; returns 201 `{ "user": { "id", "email", "name", "role" } }` and signs in. Extra fields (including role) are ignored; registration always creates a CUSTOMER. Duplicate email returns 409.
+- `POST /api/auth/login`: JSON email/password; returns 200 with the same public user shape. Unknown email or wrong password returns the same generic 401.
+- `GET /api/auth/me`: returns the current database user, or 401 if signed out or deleted. Password hashes never appear in responses.
+- `POST /api/auth/logout`: requires the CSRF token while signed in; destroys the stored session and clears the cookie, returning 204. Anonymous logout also returns 204.
+
+Email is trimmed and normalized to lowercase. Names are trimmed and limited to 100 characters; passwords require at least 8 characters and at most 72 UTF-8 bytes (bcrypt limit). Preserve cookies between requests and fetch `/api/auth/csrf` after registration/login to obtain the rotated token. Auth responses disable caching. Reusable `requireUser`, `requireRole` and `requireOwner` middleware load current roles from the database and compare resource owners supplied by server-side handlers; future business routes must mount these guards.
+
+Run `npm run test:auth -w server` with the dedicated `TEST_DATABASE_URL` configured above. It applies migrations and tests validation, hashed passwords, duplicate registration, invalid login, session rotation/persistence, CSRF, logout/replay rejection and authoritative role/ownership guards, then removes its synthetic user and sessions. No new migrations or environment variables are required. This demo has no password reset, email verification, sign-in UI or production account management; registration and login each allow 10 attempts per IP per 15 minutes using independent in-memory limits; apply edge abuse controls before public exposure.

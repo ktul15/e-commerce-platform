@@ -283,6 +283,26 @@ describe('API security foundations', () => {
     expect(response.body.error.code).toBe('RATE_LIMITED');
     expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
   });
+  it('throttles registration before validation independently of login', async () => {
+    const app = fixture();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect(
+        (
+          await request(app)
+            .post('/api/auth/register')
+            .set('Content-Type', 'application/json')
+            .send('{')
+        ).status,
+      ).toBe(400);
+    }
+    const blocked = await request(app).post('/api/auth/register').send({});
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.code).toBe('RATE_LIMITED');
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+    expect((await request(app).post('/api/auth/login').send({})).status).toBe(
+      404,
+    );
+  });
   it('fails safely before responding when anonymous or existing session saves fail', async () => {
     class FailingSaveStore extends session.MemoryStore {
       override set(

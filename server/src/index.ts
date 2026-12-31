@@ -1,3 +1,5 @@
+import { PrismaClient } from '@prisma/client';
+import { authRouter } from './auth/auth.js';
 import { configSchema } from './config.js';
 import { createApp } from './app.js';
 import { createSessionStore } from './security/session.js';
@@ -14,7 +16,10 @@ if (!parsed.success) {
 }
 const config = parsed.data;
 const sessions = createSessionStore(config);
-const app = createApp(config, sessions.store);
+const db = new PrismaClient();
+const app = createApp(config, sessions.store, (app) => {
+  app.use('/api/auth', authRouter(db, config));
+});
 const server = app.listen(config.PORT, () => {
   console.info(`API listening on port ${config.PORT}`);
 });
@@ -22,11 +27,12 @@ server.on('error', async () => {
   console.error('API failed to start.');
   process.exitCode = 1;
   await sessions.close();
+  await db.$disconnect();
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () =>
     server.close(() => {
-      void sessions.close();
+      void Promise.all([sessions.close(), db.$disconnect()]);
     }),
   );
 }

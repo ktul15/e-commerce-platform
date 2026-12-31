@@ -93,14 +93,22 @@ export function csrfProtection(origin: string): RequestHandler {
 }
 // Auth handlers must call this after verifying credentials: rotate both SID and CSRF token.
 export async function establishSession(request: Request, userId: string) {
-  await new Promise<void>((resolve, reject) =>
-    request.session.regenerate((error) => (error ? reject(error) : resolve())),
-  );
-  request.session.userId = userId;
-  request.session.csrfToken = randomBytes(32).toString('hex');
-  await new Promise<void>((resolve, reject) =>
-    request.session.save((error) => (error ? reject(error) : resolve())),
-  );
+  try {
+    await new Promise<void>((resolve, reject) =>
+      request.session.regenerate((error) =>
+        error ? reject(error) : resolve(),
+      ),
+    );
+    request.session.userId = userId;
+    request.session.csrfToken = randomBytes(32).toString('hex');
+    await new Promise<void>((resolve, reject) =>
+      request.session.save((error) => (error ? reject(error) : resolve())),
+    );
+  } catch (error) {
+    // Prevent express-session from retrying the failed authentication write.
+    Reflect.deleteProperty(request, 'session');
+    throw error;
+  }
 }
 export async function destroySession(request: Request) {
   await new Promise<void>((resolve, reject) =>

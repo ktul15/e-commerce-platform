@@ -7,7 +7,7 @@ import {
   csrfToken,
   sessionMiddleware,
 } from './security/session.js';
-import { loginThrottle } from './security/throttle.js';
+import { loginThrottle, registrationThrottle } from './security/throttle.js';
 
 export function createApp(
   config: Config,
@@ -26,6 +26,7 @@ export function createApp(
   );
   // Throttle before parsing so invalid bodies still count toward the limit.
   app.post('/api/auth/login', loginThrottle());
+  app.post('/api/auth/register', registrationThrottle());
   app.use('/api', (request, _response, next) => {
     const hasBody =
       request.headers['transfer-encoding'] ||
