@@ -1,22 +1,32 @@
-import { z } from 'zod';
-import { app } from './app.js';
+import { configSchema } from './config.js';
+import { createApp } from './app.js';
+import { createSessionStore } from './security/session.js';
 
-const config = z
-  .object({
-    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-    NODE_ENV: z
-      .enum(['development', 'test', 'production'])
-      .default('development'),
-  })
-  .parse(process.env);
-
+const parsed = configSchema.safeParse(process.env);
+if (!parsed.success) {
+  console.error(
+    'Invalid server configuration. Check:',
+    [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))].join(
+      ', ',
+    ),
+  );
+  process.exit(1);
+}
+const config = parsed.data;
+const sessions = createSessionStore(config);
+const app = createApp(config, sessions.store);
 const server = app.listen(config.PORT, () => {
   console.info(`API listening on port ${config.PORT}`);
 });
-server.on('error', (error) => {
-  console.error('API failed to start:', error.message);
+server.on('error', async () => {
+  console.error('API failed to start.');
   process.exitCode = 1;
+  await sessions.close();
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(signal, () => server.close());
+  process.once(signal, () =>
+    server.close(() => {
+      void sessions.close();
+    }),
+  );
 }

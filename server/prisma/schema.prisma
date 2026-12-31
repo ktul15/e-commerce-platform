@@ -91,3 +91,12 @@ model OrderItem {
   @@id([orderId, productId])
   @@index([productId])
 }
+
+// Managed by connect-pg-simple; separate from user-owned application data.
+model Session {
+  sid    String   @id @db.VarChar
+  sess   Json     @db.Json
+  expire DateTime @db.Timestamp(6)
+
+  @@index([expire], map: "Session_expire_idx")
+}

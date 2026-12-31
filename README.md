@@ -10,6 +10,9 @@ Use Node.js 22.18+ within the 22.x release line, or Node.js 24+ (Node 24 LTS rec
 npm ci
 cp client/.env.example client/.env
 cp server/.env.example server/.env
+# Edit server/.env: set DATABASE_URL and a unique SESSION_SECRET.
+# Generate the secret with: openssl rand -hex 32
+npm run db:migrate -w server
 npm run dev
 ```
 
@@ -30,7 +33,7 @@ Run from the repository root:
 | `npm start -w server`                                 | Start the built API.                                                |
 | `npm exec -w client -- vite preview --host 127.0.0.1` | Preview the built client locally (not a production server).         |
 
-Scaffold tests have no database dependency and use synthetic responses only. Database constraint tests run separately with `npm run test:db -w server` against a dedicated database (see below). Seed integration tests run separately with `npm run test:seed -w server` against the same dedicated test database.
+Scaffold tests have no database dependency and use synthetic responses only. Database constraint tests run separately with `npm run test:db -w server` against a dedicated database (see below). Seed integration tests run separately with `npm run test:seed -w server` against the same dedicated test database. `npm run test:session -w server` applies migrations and checks session persistence across store recreation, expiry and deletion in that database. It cleans up its own synthetic session row.
 
 ## PostgreSQL setup
 
@@ -52,6 +55,7 @@ npm run db:migrate -w server
 npm run db:seed -w server
 npm run test:db -w server
 npm run test:seed -w server
+npm run test:session -w server
 ```
 
 `db:migrate` applies checked-in migrations without requiring a shadow database. `npm run db:migrate:dev -w server -- --name descriptive_name` creates future migrations locally and requires permission to create a shadow database. Do not use `db push`: the initial migration includes SQL CHECK constraints Prisma cannot express. Generate the client after installing dependencies or changing the schema. Prisma CLI/client are pinned together to 6.19.3. Root npm overrides constrain its configuration dependencies to patched Effect 3.22.6 and deepmerge-ts 8.0.2; CLI validation, generation and migration are checked against this combination. Recheck these overrides when upgrading Prisma. [Prisma 6 connection documentation](https://www.prisma.io/docs/orm/v6/reference/connection-urls).
@@ -80,20 +84,34 @@ Authentication is a future issue; these are database fixtures, not an available 
 
 `npm run test:seed -w server` requires `TEST_DATABASE_URL` with an `_test` suffix, distinct from the development database name. It applies migrations, tests repeated fixture restoration, hashes, media, totals, rollback and data guards, and rolls back its fixture changes. Never point test configuration at valuable data.
 
-The five models are User, Category, Product, Order and OrderItem. IDs are UUIDs; order items use an order/product composite key. Money uses PostgreSQL integers in INR minor units. SQL checks enforce nonnegative prices, stock and order amounts, consistent order totals, and positive integer quantities. Foreign keys restrict deletion of referenced records; archive products via `active` instead. Shipping addresses are JSON snapshots, and item names/prices are independent snapshots. Address validation/immutability, quantity bounds, authorization, checkout transactions and status transitions will be enforced by the later API issues; this issue adds no endpoints.
+The five business models are User, Category, Product, Order and OrderItem. The separate `Session` table stores server-side sessions and is managed by connect-pg-simple. IDs are UUIDs; order items use an order/product composite key. Money uses PostgreSQL integers in INR minor units. SQL checks enforce nonnegative prices, stock and order amounts, consistent order totals, and positive integer quantities. Foreign keys restrict deletion of referenced records; archive products via `active` instead. Shipping addresses are JSON snapshots, and item names/prices are independent snapshots. Address validation/immutability, quantity bounds, authorization, checkout transactions and status transitions will be enforced by the later API issues; these business endpoints remain future issues.
 
 ## Structure and configuration
 
 - `client/`: React, Vite, Tailwind CSS, React Router and TanStack Query. Includes a landing page and not-found route.
-- `server/`: Express with Zod-validated startup configuration, JSON error responses and `/api/health`.
+- `server/`: Express with Zod-validated startup configuration, reusable request validation, JSON errors, PostgreSQL sessions, CSRF protection, login throttling and `/api/health`.
 - Root npm workspaces share one checked-in `package-lock.json`; install from the root.
 
-`server/.env` supports `DATABASE_URL` and `TEST_DATABASE_URL` as described above, `PORT` (default 3000) and `NODE_ENV` (`development`, `test` or `production`). `client/.env` supports public `VITE_API_BASE_URL` (default `/api`); Vite embeds it at build time. Keep all secrets server-side and do not commit `.env` files. Environment examples contain no credentials.
+`server/.env` supports `DATABASE_URL` and `TEST_DATABASE_URL` as described above, `PORT` (default 3000), `NODE_ENV` (`development`, `test` or `production`), required `SESSION_SECRET` (at least 32 characters; use a randomly generated value), required `APP_ORIGIN` (exact browser origin without trailing slash), and `TRUST_PROXY_HOPS` (0 by default, or 1 behind exactly one trusted proxy). Production requires an HTTPS origin. Startup errors report invalid variable names without printing values. `client/.env` supports public `VITE_API_BASE_URL` (default `/api`); Vite embeds it at build time. Keep all secrets server-side and do not commit `.env` files. Environment examples contain no credentials.
 
 ## Deployment and demo limitations
 
-Build with `npm run build`, run the API with `NODE_ENV=production npm start -w server`, and serve `client/dist` with a static host. Configure the host to fall back to `index.html` for React Router and reverse-proxy `/api` to the API on the same origin. Vite's development proxy is not production hosting. The health scaffold runs without a database connection; database commands require PostgreSQL. Nothing has been deployed. The health endpoint indicates process availability only, not database readiness.
+Build with `npm run build`, run the API with `NODE_ENV=production npm start -w server`, and serve `client/dist` with a static host. Configure the host to fall back to `index.html` for React Router and reverse-proxy `/api` to the API on the same origin. Vite's development proxy is not production hosting. The health endpoint runs without a database connection, but API startup requires database and session configuration; session operations require PostgreSQL and applied migrations. Nothing has been deployed. The health endpoint indicates process availability only, not database readiness.
 
 Demo walkthrough: start both apps, open the home page and verify “Connected and ready.” Stop the API to exercise the failure state after refreshing, then restart it and use “Try again.” Visit an unknown path to verify the return-home link.
 
 Screenshots to capture: home page at desktop/mobile widths, service failure with retry, and not-found page. Full customer-purchase and admin-fulfilment walkthroughs await their implementation issues. Payments will remain clearly labelled simulations with no card collection.
+
+## API security foundations (EC-04)
+
+`GET /api/auth/csrf` creates an anonymous session if needed and returns `{ "csrfToken": "..." }` with `Cache-Control: no-store`. Send it as `X-CSRF-Token` on signed-in POST/PATCH/PUT/DELETE requests. Refresh the token after sign-in: the auth handler must use `establishSession` after verifying credentials to regenerate the session ID and token, and `destroySession` plus cookie clearing for logout. These helpers are available for the subsequent authentication issue; no login, registration or logout endpoint is implemented yet. The session contains only a server-assigned user ID and CSRF token; later role/ownership checks must load authoritative data from PostgreSQL.
+
+Sessions persist in PostgreSQL with an eight-hour cookie lifetime, HttpOnly and SameSite=Lax, and Secure in production. Unchanged anonymous requests do not create sessions. Expired rows are periodically pruned. Database failures return generic JSON errors. Seed/reset does not clear the separate session table; stop the API and clear sessions separately when restoring a shared demo. Use a unique server secret per deployment; changing it invalidates existing session cookies.
+
+Mutation requests with a foreign `Origin` or `Sec-Fetch-Site: cross-site` are rejected, including anonymous requests. Signed-in mutations additionally require the session's CSRF token. Same-origin deployment is required; no cross-origin credential access is enabled. Set `APP_ORIGIN` to the browser URL (default `http://127.0.0.1:5173`); using `localhost` instead requires changing it. Serve production over HTTPS and forward the original protocol. Set `TRUST_PROXY_HOPS=1` only if there is exactly one trusted reverse proxy and direct client access to the API is blocked; otherwise forwarded client IP/protocol could be forged.
+
+The future `POST /api/auth/login` path is already limited to 10 attempts per IP per 15 minutes, including invalid bodies; excess requests receive JSON 429 with Retry-After. The limiter is in memory for this single-process demo, resets on restart, and is not coordinated across replicas. Configure edge-level throttling before public exposure. No credentials are processed by this issue.
+
+JSON bodies are limited to 16 KiB; unsupported media types/encodings fail with 415 and oversized bodies with 413. Errors consistently use `{ "error": { "code": "...", "message": "..." } }`, with generic 400/401/403/404/409/500 messages and no raw database errors or stack traces. Known Prisma uniqueness/FK/transaction conflicts map to 409; missing records map to 404. Reusable Zod helpers validate UUIDs, integer quantities 1–99 and pagination (page 1–10000, pageSize 1–100, defaults 1/20). Feature handlers opt into strict schemas through `validate`, reading parsed values from `response.locals.validated`; unknown fields, duplicate query values and invalid numeric formats are rejected. Business routes must use these helpers as they are added.
+
+Session configuration follows [Express session guidance](https://expressjs.com/en/resources/middleware/session/), the [PostgreSQL store documentation](https://github.com/voxpelli/node-connect-pg-simple), and [express-rate-limit configuration](https://express-rate-limit.mintlify.app/reference/configuration).
